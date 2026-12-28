@@ -457,4 +457,81 @@ describe("registerTools", () => {
     expect(await failing(422, { assignee_user_id: ["validation.task_assignee_not_member"] })).toContain("validation.task_assignee_not_member");
     expect(await failing(429)).toContain("レート制限");
   });
+
+  it("accepts a remind_at with a Z offset", async () => {
+    const api = fakeApi();
+    const client = await connect(api);
+
+    const result = await client.callTool({ name: "create_task", arguments: { conversation_id: CONVERSATION_ID, title: "a", remind_at: "2026-12-30T00:00:00Z" } });
+
+    expect(result.isError).toBeFalsy();
+    expect(vi.mocked(api.createTask).mock.calls[0][1]).toStrictEqual({ title: "a", remind_at: "2026-12-30T00:00:00Z" });
+  });
+
+  it("rejects update_task without any field to change", async () => {
+    const api = fakeApi();
+    const client = await connect(api);
+
+    const result = await client.callTool({ name: "update_task", arguments: { task_id: TASK_ID } });
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("変更する項目を 1 つ以上指定してください");
+    expect(api.updateTask).not.toHaveBeenCalled();
+  });
+
+  it("rejects unknown task arguments instead of dropping them", async () => {
+    const api = fakeApi();
+    const client = await connect(api);
+
+    const unknown: Array<[string, Record<string, unknown>]> = [
+      ["list_my_tasks", { assignee: USER_ID }],
+      ["list_tasks", { conversation_id: CONVERSATION_ID, due_to: "2026-12-31" }],
+      ["create_task", { conversation_id: CONVERSATION_ID, title: "a", due: "2026-12-31" }],
+      ["update_task", { task_id: TASK_ID, assignee_user_id: USER_ID }],
+      ["update_task", { task_id: TASK_ID, status: "done", due: "2026-12-31" }],
+    ];
+    for (const [name, args] of unknown) {
+      expect((await client.callTool({ name, arguments: args })).isError, `${name} ${JSON.stringify(args)}`).toBe(true);
+    }
+
+    expect(api.listMyTasks).not.toHaveBeenCalled();
+    expect(api.listTasks).not.toHaveBeenCalled();
+    expect(api.createTask).not.toHaveBeenCalled();
+    expect(api.updateTask).not.toHaveBeenCalled();
+  });
+
+  it("explains a 404 per task tool", async () => {
+    const notFound = async (): Promise<never> => {
+      throw new SphereApiError(404, undefined, "Not Found");
+    };
+    const client = await connect(fakeApi({ listMyTasks: vi.fn(notFound), listTasks: vi.fn(notFound), createTask: vi.fn(notFound), updateTask: vi.fn(notFound) }));
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError).toBe(true);
+      return textOf(result);
+    };
+
+    expect(await call("list_my_tasks", {})).toBe("この Sphere はタスクに対応していません（サーバーが古い可能性があります）");
+    expect(await call("list_tasks", { conversation_id: CONVERSATION_ID })).toContain("会話またはタスクが見つかりません");
+    expect(await call("create_task", { conversation_id: CONVERSATION_ID, title: "a" })).toContain("会話またはタスクが見つかりません");
+    expect(await call("update_task", { task_id: TASK_ID, status: "done" })).toContain("会話またはタスクが見つかりません");
+  });
+
+  it("returns only the contracted task keys", async () => {
+    const base = task();
+    const extended = {
+      ...base,
+      room: { ...base.room, secret: "x" },
+      assignee: { ...base.assignee, secret: "x" },
+      created_by: { ...base.assignee, secret: "x" },
+      source_message: { id: 5, created_at: "2026-12-28 10:00:00", secret: "x" },
+      secret: "x",
+    } as unknown as ApiTask;
+    const client = await connect(fakeApi({ updateTask: vi.fn(async () => extended) }));
+
+    const payload = JSON.parse(textOf(await client.callTool({ name: "update_task", arguments: { task_id: TASK_ID, status: "done" } })));
+
+    const user = { id: USER_ID, user_name: "Hanako" };
+    expect(payload.task).toStrictEqual({ ...base, assignee: user, created_by: user, source_message: { id: 5, created_at: "2026-12-28 10:00:00" } });
+  });
 });

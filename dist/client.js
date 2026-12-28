@@ -244,9 +244,9 @@ export function describeApiError(error) {
         case 403:
             switch (key) {
                 case "validation.forbidden.api_token_read_only":
-                    return "このトークンは読み取り専用で、送信・編集・削除・リアクションはできません。必要なら Sphere の設定画面で「送信を許可する」を付けたトークンを発行してください。";
+                    return "このトークンは読み取り専用で、送信・編集・削除・リアクション・タスクの作成と更新はできません。必要なら Sphere の設定画面で「送信を許可する」を付けたトークンを発行してください。";
                 case "validation.forbidden.api_token_write_disabled_by_organization":
-                    return "組織の設定で API トークンからの送信が禁止されています。組織の管理者に確認してください。";
+                    return "組織の設定で API トークンからの送信が禁止されています（タスクの作成・更新も含みます）。組織の管理者に確認してください。";
                 case "validation.forbidden.api_token_disabled_by_organization":
                     return "組織の設定で API トークンの利用が無効化されています。組織の管理者に確認してください。";
                 case "validation.forbidden.api_token_user_suspended":

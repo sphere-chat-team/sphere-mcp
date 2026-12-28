@@ -72,8 +72,28 @@ export function formatConversationDetail(row) {
         })),
     };
 }
-/** 担当者・作成者はアイコン表示用の項目を落とし、ID と名前だけにする */
+/**
+ * 返すキーは明示する（API が項目を足しても AI に渡さない）。
+ * 担当者・作成者はアイコン表示用の項目を落とし、ID と名前だけにする
+ */
 export function formatTask(task) {
     const user = (value) => (value === null ? null : { id: value.id, user_name: value.user_name });
-    return { ...task, assignee: user(task.assignee), created_by: user(task.created_by) };
+    const { room, source_message } = task;
+    return {
+        id: task.id,
+        room_id: task.room_id,
+        room: { id: room.id, room_name: room.room_name, room_type: room.room_type },
+        title: task.title,
+        description: task.description,
+        status: task.status,
+        assignee: user(task.assignee),
+        created_by: user(task.created_by),
+        start_date: task.start_date,
+        due_date: task.due_date,
+        remind_at: task.remind_at,
+        source_message: source_message === null ? null : { id: source_message.id, created_at: source_message.created_at },
+        completed_at: task.completed_at,
+        created_at: task.created_at,
+        updated_at: task.updated_at,
+    };
 }
