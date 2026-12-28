@@ -24,7 +24,10 @@ const meSchema = z.object({
         revoked_at: z.string().nullable(),
         created_at: z.string().nullable(),
     }),
+    // 本人のマイチャット。z.object は未知のキーを落とすので明示する（古い API には無い）
+    my_chats: z.array(z.object({ id: z.string(), room_name: z.string().nullable() })).optional(),
 });
+export const TASK_STATUSES = ["todo", "in_progress", "done"];
 export class SphereApiError extends Error {
     status;
     errors;
@@ -123,6 +126,18 @@ export class SphereApiClient {
     async removeReaction(conversationId, messageId, stamp, options) {
         await this.request("DELETE", `/api/token/conversations/${encodeURIComponent(conversationId)}/messages/${messageId}/reactions`, { body: { selected_stamp: stamp } }, options);
     }
+    listMyTasks(params = {}, options) {
+        return this.request("GET", "/api/token/tasks", { query: taskQuery(params) }, options);
+    }
+    listTasks(conversationId, params = {}, options) {
+        return this.request("GET", `/api/token/conversations/${encodeURIComponent(conversationId)}/tasks`, { query: taskQuery(params) }, options);
+    }
+    createTask(conversationId, body, options) {
+        return this.request("POST", `/api/token/conversations/${encodeURIComponent(conversationId)}/tasks`, { body }, options);
+    }
+    updateTask(taskId, body, options) {
+        return this.request("PATCH", `/api/token/tasks/${encodeURIComponent(taskId)}`, { body }, options);
+    }
     /** 例外文にトークンが含まれていても外に出さない（undici はヘッダ値を例外文に入れることがある） */
     redact(message) {
         return message.split(this.token).join("[redacted]");
@@ -186,6 +201,16 @@ function searchQuery(q, params) {
     query.unescape = "1";
     return query;
 }
+/** 指定した項目だけをクエリにする。status の配列はカンマ区切り */
+function taskQuery(params) {
+    const query = {};
+    for (const [key, value] of Object.entries(params)) {
+        if (value === undefined)
+            continue;
+        query[key] = Array.isArray(value) ? value.join(",") : String(value);
+    }
+    return query;
+}
 /** undici の失敗は message が "fetch failed" 固定で、原因は cause に入る */
 function describeFetchFailure(error, timeout) {
     if (timeout.aborted) {
@@ -219,9 +244,9 @@ export function describeApiError(error) {
         case 403:
             switch (key) {
                 case "validation.forbidden.api_token_read_only":
-                    return "このトークンは読み取り専用で、送信・編集・削除・リアクションはできません。必要なら Sphere の設定画面で「送信を許可する」を付けたトークンを発行してください。";
+                    return "このトークンは読み取り専用で、送信・編集・削除・リアクション・タスクの作成と更新はできません。必要なら Sphere の設定画面で「送信を許可する」を付けたトークンを発行してください。";
                 case "validation.forbidden.api_token_write_disabled_by_organization":
-                    return "組織の設定で API トークンからの送信が禁止されています。組織の管理者に確認してください。";
+                    return "組織の設定で API トークンからの送信が禁止されています（タスクの作成・更新も含みます）。組織の管理者に確認してください。";
                 case "validation.forbidden.api_token_disabled_by_organization":
                     return "組織の設定で API トークンの利用が無効化されています。組織の管理者に確認してください。";
                 case "validation.forbidden.api_token_user_suspended":

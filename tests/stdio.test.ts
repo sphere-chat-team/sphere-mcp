@@ -141,7 +141,7 @@ describe("dist/index.js over stdio", () => {
 
       const tools = (await client.listTools()).tools.map((tool) => tool.name).sort();
       // can_write=false なので送信系は出ない（下書きの create_draft は出る）
-      expect(tools).toEqual(["create_draft", "get_conversation", "list_conversations", "list_messages", "search_all_messages", "search_messages", "whoami"]);
+      expect(tools).toEqual(["create_draft", "get_conversation", "list_conversations", "list_messages", "list_my_tasks", "list_tasks", "search_all_messages", "search_messages", "whoami"]);
 
       const result = await client.callTool({ name: "list_conversations", arguments: {} });
       const payload = JSON.parse((result.content as Array<{ text: string }>)[0].text);

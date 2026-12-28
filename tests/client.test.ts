@@ -87,6 +87,36 @@ describe("SphereApiClient", () => {
     expect(JSON.parse(init.body as string)).toEqual({ message_text: "draft\ntext" });
   });
 
+  it("calls the task endpoints, joining status and keeping nulls while omitting unset keys", async () => {
+    const fetchImpl = vi.fn(async () => envelope({}));
+    const client = clientWith(fetchImpl as unknown as typeof fetch);
+    const taskId = "01jabcdefghjkmnpqrstvwxyz0";
+
+    await client.listMyTasks();
+    await client.listMyTasks({ status: ["todo", "done"], due_from: "2026-12-01", due_to: undefined, per_page: 1 });
+    await client.listTasks(CONVERSATION_ID, { assignee: "none", page: 2 });
+    await client.createTask(CONVERSATION_ID, { title: "a", due_date: undefined });
+    await client.updateTask(taskId, { assignee_user_id: null, due_date: null });
+
+    const calls = fetchImpl.mock.calls as unknown as Array<[URL, RequestInit]>;
+    expect(calls.map(([url, init]) => `${init.method} ${url.pathname}${url.search}`)).toEqual([
+      "GET /api/token/tasks",
+      "GET /api/token/tasks?status=todo%2Cdone&due_from=2026-12-01&per_page=1",
+      `GET /api/token/conversations/${CONVERSATION_ID}/tasks?assignee=none&page=2`,
+      `POST /api/token/conversations/${CONVERSATION_ID}/tasks`,
+      `PATCH /api/token/tasks/${taskId}`,
+    ]);
+    expect(calls[3][1].body).toBe('{"title":"a"}');
+    expect(calls[4][1].body).toBe('{"assignee_user_id":null,"due_date":null}');
+  });
+
+  it("keeps my_chats from /me", async () => {
+    const myChats = [{ id: CONVERSATION_ID, room_name: "マイチャット" }];
+    const fetchImpl = vi.fn(async () => envelope({ ...me, my_chats: myChats }));
+
+    await expect(clientWith(fetchImpl as unknown as typeof fetch).me()).resolves.toMatchObject({ my_chats: myChats });
+  });
+
   it("throws SphereApiError with the status and errors on non-2xx", async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse(403, { status: "FORBIDDEN", message: "Forbidden", data: [], errors: { api_token: ["validation.forbidden.api_token_read_only"] } }),

@@ -19,7 +19,7 @@ Sphere の設定画面で発行した個人用 API トークンで、自分の�
 
 Sphere の設定 > 「API トークン」で発行します。
 
-- **送信を許可する**: 普段は付けないことを勧めます（読み取り専用になり、送信・編集・削除・リアクションのツールが出ません。下書きの `create_draft` は送信しないので使えます）。AI に投稿させたいときだけ、送信可のトークンを別に発行してください
+- **送信を許可する**: 普段は付けないことを勧めます（読み取り専用になり、送信・編集・削除・リアクション・タスクの作成と更新のツールが出ません。下書きの `create_draft` は送信しないので使えます）。AI に投稿させたいときだけ、送信可のトークンを別に発行してください
 - **DM を含める**: AI に DM を読ませる必要がなければ外してください
 - 有効期限: 30 日を勧めます。期限が切れたら発行し直します
 - 平文は発行直後の 1 回しか表示されません。コピーしておいてください
@@ -74,17 +74,21 @@ Claude Code で次のように聞きます。
 
 | ツール | 内容 | 必要な権限 |
 |---|---|---|
-| `whoami` | トークンの持ち主と権限 | 読み取り |
+| `whoami` | トークンの持ち主と権限、マイチャットの一覧（`my_chats`。タスクのツールに渡す ID） | 読み取り |
 | `list_conversations` | 参加中の会話一覧（最新メッセージ順） | 読み取り |
 | `get_conversation` | 会話の名前・概要・メンバー | 読み取り |
 | `list_messages` | 最新 30 件（`limit` で 1〜30 に減らせる）を古い順（時系列）で返す。応答の `paging.next_from_id` を `from_id` に、`direction` に `<` を渡すと過去へさかのぼれる | 読み取り |
 | `search_messages` | 会話内のメッセージを部分一致で検索（既定・最大 100 件、`limit` で減らせる）。`since` / `until` で期間を絞れる | 読み取り |
 | `search_all_messages` | 参加している全会話をまたいだ部分一致検索。会話名と一致箇所の前後（`snippet`）だけを返すので、全文は `list_messages` で読む。`q`・`since`・`until`・`limit`（1〜100、既定 20）を指定できる | 読み取り |
 | `create_draft` | 会話の下書きを保存する。送信はされず、ユーザーが Sphere アプリで開いた会話の入力欄に反映され、確認して自分で送る。同じ会話の未取り込みの下書きは上書き。`conversation_id`・`message_text`（最大 5000 文字）を指定し、`{ conversation_id, updated_at }` を返す | 読み取り |
+| `list_my_tasks` | 自分が担当のタスクを全ルーム横断で返す。`status`（省略時は未完了）・`due_from` / `due_to`（`YYYY-MM-DD`）・`page` / `per_page` を指定できる | 読み取り |
+| `list_tasks` | グループルーム・マイチャットのタスクを返す（DM は対象外）。`conversation_id` と、任意で `status`（省略時は全状態）・`assignee`（ユーザー ID か `none`）・`page` / `per_page`。マイチャットの ID は `whoami` の `my_chats` | 読み取り |
 | `send_message` | メッセージを投稿（返信も可） | 送信 |
 | `edit_message` | 自分のメッセージを編集 | 送信 |
 | `delete_message` | 自分のメッセージを削除 | 送信 |
 | `add_reaction` / `remove_reaction` | 絵文字リアクションの追加・削除 | 送信 |
+| `create_task` | グループルーム・マイチャットにタスクを作る（DM は対象外）。`conversation_id`・`title` と、任意で `description`・`assignee`・`status`・`start_date`・`due_date`・`remind_at`（オフセット付き ISO 8601） | 送信 |
+| `update_task` | `task_id` のタスクの、指定した項目だけを更新する。`null` を指定した項目は空になる | 送信 |
 
 - 読み取りで既読は付きません（未読数は変わりません）
 - `since` / `until` は `YYYY-MM-DD` または `YYYY-MM-DD HH:MM:SS`（JST）です。`until` が日付だけなら、その日の終わりまで含みます
@@ -132,7 +136,7 @@ sphere() {
 - URL は `<SPHERE_API_URL>/api/token/...` です。トークンが使えるのはこのパスだけで、Web 版が使う他の `/api/...` に送ると認証エラーになります
 - `Authorization: Bearer <トークン>` と `Accept: application/json` を付けます
 - 応答は `{ "status": "...", "message": "...", "data": ... }` の形で、中身は `data` に入ります。エラーのときは `errors`（項目ごとのメッセージキーの配列）が付くことがあります。ただし 429 と、パスの形式が違うときの 404 は `{ "message": "..." }` だけです
-- 日時は日本時間（JST、`YYYY-MM-DD HH:MM:SS`）です。`GET /api/token/me` のトークンの日時だけは ISO 8601（`+09:00` 付き）です。読み取りで既読は付きません
+- 日時は日本時間（JST、`YYYY-MM-DD HH:MM:SS`）です。`GET /api/token/me` のトークンの日時と、タスクの日時（`source_message.created_at` を除く）だけは ISO 8601（`+09:00` 付き）です。読み取りで既読は付きません
 
 ```bash
 # トークンはコマンドに直接書かず、read -rs SPHERE_API_TOKEN などで変数に入れる（シェルの履歴に残さないため）
@@ -142,7 +146,7 @@ curl -s -H "Authorization: Bearer $SPHERE_API_TOKEN" -H "Accept: application/jso
 
 | メソッドとパス | 内容 | 必要な権限 |
 |---|---|---|
-| `GET /api/token/me` | トークンの持ち主と権限（`can_write`・`include_dm`・有効期限） | 読み取り |
+| `GET /api/token/me` | トークンの持ち主と権限（`can_write`・`include_dm`・有効期限）、マイチャットの一覧（`my_chats`） | 読み取り |
 | `GET /api/token/conversations` | 参加中の会話一覧（グループルームと DM、最新メッセージ順）。DM を含めないトークンでは DM は出ません | 読み取り |
 | `GET /api/token/conversations/{id}` | 会話の名前・概要・メンバー | 読み取り |
 | `GET /api/token/conversations/{id}/messages` | 最新 30 件を古い順（時系列）で返す。さかのぼり方・追加パラメータは下記 | 読み取り |
@@ -152,6 +156,10 @@ curl -s -H "Authorization: Bearer $SPHERE_API_TOKEN" -H "Accept: application/jso
 | `PATCH /api/token/conversations/{id}/messages/{message_id}` | 自分のメッセージを編集。`{ "message_text": "..." }` | 送信 |
 | `DELETE /api/token/conversations/{id}/messages/{message_id}` | 自分のメッセージを削除 | 送信 |
 | `POST` / `DELETE /api/token/conversations/{id}/messages/{message_id}/reactions` | リアクションの追加・削除。`{ "selected_stamp": "👍" }` | 送信 |
+| `GET /api/token/tasks` | 自分が担当のタスク（全ルーム横断） | 読み取り |
+| `GET /api/token/conversations/{id}/tasks` | グループルーム・マイチャットのタスク一覧（DM は対象外） | 読み取り |
+| `POST /api/token/conversations/{id}/tasks` | タスクの作成 | 送信 |
+| `PATCH /api/token/tasks/{task_id}` | タスクの更新（送った項目だけが変わる） | 送信 |
 
 ### メッセージの取得とさかのぼり方
 
@@ -174,7 +182,7 @@ curl -s -H "Authorization: Bearer $SPHERE_API_TOKEN" -H "Accept: application/jso
 | 対象 | 上限 |
 |---|---|
 | 読み取り | トークンごとに 1 分 300 回 |
-| 送信・編集・削除・リアクション | ユーザーごとに 1 分 30 回 |
+| 送信・編集・削除・リアクション・タスクの作成と更新 | ユーザーごとに 1 分 30 回 |
 | 全会話の検索（`GET /api/token/messages/search`。読み取りの上限とは別に数える） | ユーザーごとに 1 分 10 回 |
 | すべてのリクエスト（トークンの確認より前に数えるので、無効なトークンも含む） | IP アドレスごとに 1 分 600 回 |
 
