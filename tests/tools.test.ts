@@ -2,8 +2,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { describe, expect, it, vi } from "vitest";
-import { SphereApiError, type ApiMessage, type MeResponse, type SphereApi } from "../src/client.js";
-import { CONTENT_NOTICE } from "../src/format.js";
+import { SphereApiError, type ApiMessage, type ApiTask, type ApiTaskList, type MeResponse, type SphereApi } from "../src/client.js";
+import { CONTENT_NOTICE, TASK_NOTICE } from "../src/format.js";
 import { registerTools, toAccessInfo } from "../src/tools.js";
 
 const CONVERSATION_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
@@ -26,6 +26,34 @@ function me(overrides: Partial<MeResponse["token"]> = {}): MeResponse {
   };
 }
 
+const TASK_ID = "01jabcdefghjkmnpqrstvwxyz0";
+const USER_ID = "01HZZZZZZZZZZZZZZZZZZZZZZZ";
+
+function task(): ApiTask {
+  const user = { id: USER_ID, user_name: "Hanako", default_icon_status: 0, icon_color_setting: null, profile_image_url: "https://files.example.com/x" };
+  return {
+    id: TASK_ID,
+    room_id: CONVERSATION_ID,
+    room: { id: CONVERSATION_ID, room_name: "Team", room_type: "group" },
+    title: "見積もりを送る",
+    description: null,
+    status: "todo",
+    assignee: user,
+    created_by: null,
+    start_date: null,
+    due_date: "2026-12-31",
+    remind_at: null,
+    source_message: null,
+    completed_at: null,
+    created_at: "2026-12-28T10:05:00+09:00",
+    updated_at: "2026-12-28T10:05:00+09:00",
+  };
+}
+
+function taskList(): ApiTaskList {
+  return { tasks: [task()], pagination: { current_page: 1, per_page: 50, total: 1, has_more_pages: false } };
+}
+
 function fakeApi(overrides: Partial<SphereApi> = {}): SphereApi {
   return {
     me: vi.fn(async () => me()),
@@ -42,6 +70,10 @@ function fakeApi(overrides: Partial<SphereApi> = {}): SphereApi {
     deleteMessage: vi.fn(async () => undefined),
     addReaction: vi.fn(async () => undefined),
     removeReaction: vi.fn(async () => undefined),
+    listMyTasks: vi.fn(async () => taskList()),
+    listTasks: vi.fn(async () => taskList()),
+    createTask: vi.fn(async () => task()),
+    updateTask: vi.fn(async () => task()),
     ...overrides,
   };
 }
@@ -61,8 +93,8 @@ function textOf(result: Awaited<ReturnType<Client["callTool"]>>): string {
   return content[0]?.text ?? "";
 }
 
-const WRITE_TOOLS = ["add_reaction", "delete_message", "edit_message", "remove_reaction", "send_message"];
-const READ_TOOLS = ["create_draft", "get_conversation", "list_conversations", "list_messages", "search_all_messages", "search_messages", "whoami"];
+const WRITE_TOOLS = ["add_reaction", "create_task", "delete_message", "edit_message", "remove_reaction", "send_message", "update_task"];
+const READ_TOOLS = ["create_draft", "get_conversation", "list_conversations", "list_messages", "list_my_tasks", "list_tasks", "search_all_messages", "search_messages", "whoami"];
 
 describe("registerTools", () => {
   it("registers write tools only when the token can write", async () => {
@@ -323,5 +355,106 @@ describe("registerTools", () => {
     const describe = async (client: Client) => (await client.listTools()).tools.find((tool) => tool.name === "list_conversations")?.description ?? "";
     expect(await describe(withDm)).toContain("DM の両方");
     expect(await describe(withoutDm)).toContain("DM を含まない");
+  });
+
+  it("whoami passes my_chats through", async () => {
+    const myChats = [{ id: CONVERSATION_ID, room_name: "マイチャット" }];
+    const client = await connect(fakeApi({ me: vi.fn(async () => ({ ...me(), my_chats: myChats })) }));
+
+    const payload = JSON.parse(textOf(await client.callTool({ name: "whoami", arguments: {} })));
+
+    expect(payload.my_chats).toEqual(myChats);
+  });
+
+  it("list_my_tasks and list_tasks send only the given filters and return tasks with the notice", async () => {
+    const api = fakeApi();
+    const client = await connect(api);
+
+    await client.callTool({ name: "list_my_tasks", arguments: {} });
+    expect(api.listMyTasks).toHaveBeenLastCalledWith({ status: undefined }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    await client.callTool({ name: "list_my_tasks", arguments: { status: "done", due_from: "2026-12-01", due_to: "2026-12-31", page: 2, per_page: 1 } });
+    expect(api.listMyTasks).toHaveBeenLastCalledWith({ status: ["done"], due_from: "2026-12-01", due_to: "2026-12-31", page: 2, per_page: 1 }, expect.anything());
+
+    const result = await client.callTool({ name: "list_tasks", arguments: { conversation_id: CONVERSATION_ID, status: ["todo", "in_progress"], assignee: "none" } });
+    expect(api.listTasks).toHaveBeenCalledWith(CONVERSATION_ID, { status: ["todo", "in_progress"], assignee: "none" }, expect.anything());
+    const payload = JSON.parse(textOf(result));
+    expect(payload.notice).toBe(TASK_NOTICE);
+    expect(payload.pagination).toEqual(taskList().pagination);
+    expect(payload.tasks[0]).toMatchObject({ id: TASK_ID, title: "見積もりを送る", created_by: null });
+    expect(payload.tasks[0].assignee).toEqual({ id: USER_ID, user_name: "Hanako" });
+
+    const tools = (await client.listTools()).tools;
+    for (const name of ["list_my_tasks", "list_tasks", "create_task", "update_task"]) {
+      expect(tools.find((tool) => tool.name === name)?.description).toContain("DM は対象外");
+    }
+  });
+
+  it("create_task and update_task omit unspecified keys and keep explicit nulls", async () => {
+    const api = fakeApi();
+    const client = await connect(api);
+
+    const created = await client.callTool({ name: "create_task", arguments: { conversation_id: CONVERSATION_ID, title: "a" } });
+    expect(vi.mocked(api.createTask).mock.calls[0].slice(0, 2)).toStrictEqual([CONVERSATION_ID, { title: "a" }]);
+    expect(JSON.parse(textOf(created))).toMatchObject({ notice: TASK_NOTICE, task: { id: TASK_ID } });
+
+    const fields = { description: "d", status: "in_progress", start_date: "2026-12-28", due_date: "2026-12-31", remind_at: "2026-12-30T09:00:00+09:00" };
+    await client.callTool({ name: "create_task", arguments: { conversation_id: CONVERSATION_ID, title: "b", assignee: USER_ID, ...fields } });
+    expect(vi.mocked(api.createTask).mock.calls[1][1]).toStrictEqual({ title: "b", assignee_user_id: USER_ID, ...fields });
+
+    await client.callTool({ name: "update_task", arguments: { task_id: TASK_ID, status: "done" } });
+    expect(vi.mocked(api.updateTask).mock.calls[0].slice(0, 2)).toStrictEqual([TASK_ID, { status: "done" }]);
+
+    const cleared = { description: null, start_date: null, due_date: null, remind_at: null };
+    await client.callTool({ name: "update_task", arguments: { task_id: TASK_ID, assignee: null, ...cleared } });
+    expect(vi.mocked(api.updateTask).mock.calls[1][1]).toStrictEqual({ assignee_user_id: null, ...cleared });
+  });
+
+  it("rejects invalid task arguments before calling the API", async () => {
+    const api = fakeApi();
+    const client = await connect(api);
+    const create = { conversation_id: CONVERSATION_ID, title: "a" };
+
+    const invalid: Array<[string, Record<string, unknown>]> = [
+      ["list_tasks", { conversation_id: "../../me" }],
+      ["list_tasks", { conversation_id: CONVERSATION_ID, assignee: "me" }],
+      ["list_tasks", { conversation_id: CONVERSATION_ID, status: [] }],
+      ["list_my_tasks", { status: "open" }],
+      ["list_my_tasks", { due_from: "2026/12/01" }],
+      ["list_my_tasks", { per_page: 101 }],
+      ["create_task", { ...create, title: "" }],
+      ["create_task", { ...create, due_date: "2026-02-30" }],
+      ["create_task", { ...create, remind_at: "2026-12-31T09:00:00" }],
+      ["create_task", { ...create, status: null }],
+      ["update_task", { task_id: "../conversations" }],
+      ["update_task", { task_id: TASK_ID, title: null }],
+      ["update_task", { task_id: TASK_ID, remind_at: "2026-12-31 09:00:00" }],
+    ];
+    for (const [name, args] of invalid) {
+      expect((await client.callTool({ name, arguments: args })).isError, `${name} ${JSON.stringify(args)}`).toBe(true);
+    }
+
+    expect(api.listTasks).not.toHaveBeenCalled();
+    expect(api.listMyTasks).not.toHaveBeenCalled();
+    expect(api.createTask).not.toHaveBeenCalled();
+    expect(api.updateTask).not.toHaveBeenCalled();
+  });
+
+  it("explains task API errors", async () => {
+    const failing = async (status: number, errors?: Record<string, string[]>) => {
+      const api = fakeApi({
+        updateTask: vi.fn(async () => {
+          throw new SphereApiError(status, errors, "error");
+        }),
+      });
+      const result = await (await connect(api)).callTool({ name: "update_task", arguments: { task_id: TASK_ID, status: "done" } });
+      expect(result.isError).toBe(true);
+      return textOf(result);
+    };
+
+    expect(await failing(401)).toContain("新しいトークンを発行");
+    expect(await failing(403, { api_token: ["validation.forbidden.api_token_read_only"] })).toContain("読み取り専用");
+    expect(await failing(404)).toContain("会話またはタスクが見つかりません");
+    expect(await failing(422, { assignee_user_id: ["validation.task_assignee_not_member"] })).toContain("validation.task_assignee_not_member");
+    expect(await failing(429)).toContain("レート制限");
   });
 });

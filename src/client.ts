@@ -41,6 +41,8 @@ const meSchema = z.object({
     revoked_at: z.string().nullable(),
     created_at: z.string().nullable(),
   }),
+  // 本人のマイチャット。z.object は未知のキーを落とすので明示する（古い API には無い）
+  my_chats: z.array(z.object({ id: z.string(), room_name: z.string().nullable() })).optional(),
 });
 
 export type MeResponse = z.infer<typeof meSchema>;
@@ -123,6 +125,67 @@ export interface SaveDraftResult {
   updated_at: string;
 }
 
+export const TASK_STATUSES = ["todo", "in_progress", "done"] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export interface ApiTaskUser {
+  id: string;
+  user_name: string;
+  default_icon_status?: number | null;
+  icon_color_setting?: unknown;
+  profile_image_url?: string | null;
+}
+
+export interface ApiTask {
+  id: string;
+  room_id: string;
+  room: { id: string; room_name: string | null; room_type: "group" | "my_ai" };
+  title: string;
+  description: string | null;
+  status: TaskStatus;
+  assignee: ApiTaskUser | null;
+  created_by: ApiTaskUser | null;
+  start_date: string | null;
+  due_date: string | null;
+  remind_at: string | null;
+  source_message: { id: number; created_at: string } | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApiTaskList {
+  tasks: ApiTask[];
+  pagination: { current_page: number; per_page: number; total: number; has_more_pages: boolean };
+}
+
+export interface ListMyTasksParams {
+  status?: readonly TaskStatus[];
+  due_from?: string;
+  due_to?: string;
+  page?: number;
+  per_page?: number;
+}
+
+export interface ListTasksParams {
+  status?: readonly TaskStatus[];
+  /** external_user_id または "none"（担当なし） */
+  assignee?: string;
+  page?: number;
+  per_page?: number;
+}
+
+/** 作成・更新の本文。キーが無ければ変更なし（作成では API の既定）、null は「空にする」 */
+export interface TaskFields {
+  title?: string;
+  description?: string | null;
+  assignee_user_id?: string | null;
+  status?: TaskStatus;
+  start_date?: string | null;
+  due_date?: string | null;
+  remind_at?: string | null;
+}
+
 export class SphereApiError extends Error {
   constructor(
     public readonly status: number,
@@ -172,6 +235,10 @@ export interface SphereApi {
   deleteMessage(conversationId: string, messageId: number, options?: RequestOptions): Promise<void>;
   addReaction(conversationId: string, messageId: number, stamp: string, options?: RequestOptions): Promise<void>;
   removeReaction(conversationId: string, messageId: number, stamp: string, options?: RequestOptions): Promise<void>;
+  listMyTasks(params?: ListMyTasksParams, options?: RequestOptions): Promise<ApiTaskList>;
+  listTasks(conversationId: string, params?: ListTasksParams, options?: RequestOptions): Promise<ApiTaskList>;
+  createTask(conversationId: string, body: TaskFields & { title: string }, options?: RequestOptions): Promise<ApiTask>;
+  updateTask(taskId: string, body: TaskFields, options?: RequestOptions): Promise<ApiTask>;
 }
 
 export class SphereApiClient implements SphereApi {
@@ -254,6 +321,22 @@ export class SphereApiClient implements SphereApi {
     await this.request("DELETE", `/api/token/conversations/${encodeURIComponent(conversationId)}/messages/${messageId}/reactions`, { body: { selected_stamp: stamp } }, options);
   }
 
+  listMyTasks(params: ListMyTasksParams = {}, options?: RequestOptions): Promise<ApiTaskList> {
+    return this.request<ApiTaskList>("GET", "/api/token/tasks", { query: taskQuery(params) }, options);
+  }
+
+  listTasks(conversationId: string, params: ListTasksParams = {}, options?: RequestOptions): Promise<ApiTaskList> {
+    return this.request<ApiTaskList>("GET", `/api/token/conversations/${encodeURIComponent(conversationId)}/tasks`, { query: taskQuery(params) }, options);
+  }
+
+  createTask(conversationId: string, body: TaskFields & { title: string }, options?: RequestOptions): Promise<ApiTask> {
+    return this.request<ApiTask>("POST", `/api/token/conversations/${encodeURIComponent(conversationId)}/tasks`, { body }, options);
+  }
+
+  updateTask(taskId: string, body: TaskFields, options?: RequestOptions): Promise<ApiTask> {
+    return this.request<ApiTask>("PATCH", `/api/token/tasks/${encodeURIComponent(taskId)}`, { body }, options);
+  }
+
   /** 例外文にトークンが含まれていても外に出さない（undici はヘッダ値を例外文に入れることがある） */
   private redact(message: string): string {
     return message.split(this.token).join("[redacted]");
@@ -330,6 +413,16 @@ function searchQuery(q: string, params: SearchParams): Record<string, string> {
   if (params.until !== undefined) query.until = params.until;
   if (params.limit !== undefined) query.limit = String(params.limit);
   query.unescape = "1";
+  return query;
+}
+
+/** 指定した項目だけをクエリにする。status の配列はカンマ区切り */
+function taskQuery(params: ListMyTasksParams & ListTasksParams): Record<string, string> {
+  const query: Record<string, string> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined) continue;
+    query[key] = Array.isArray(value) ? value.join(",") : String(value);
+  }
   return query;
 }
 

@@ -81,10 +81,14 @@ Claude Code で次のように聞きます。
 | `search_messages` | 会話内のメッセージを部分一致で検索（既定・最大 100 件、`limit` で減らせる）。`since` / `until` で期間を絞れる | 読み取り |
 | `search_all_messages` | 参加している全会話をまたいだ部分一致検索。会話名と一致箇所の前後（`snippet`）だけを返すので、全文は `list_messages` で読む。`q`・`since`・`until`・`limit`（1〜100、既定 20）を指定できる | 読み取り |
 | `create_draft` | 会話の下書きを保存する。送信はされず、ユーザーが Sphere アプリで開いた会話の入力欄に反映され、確認して自分で送る。同じ会話の未取り込みの下書きは上書き。`conversation_id`・`message_text`（最大 5000 文字）を指定し、`{ conversation_id, updated_at }` を返す | 読み取り |
+| `list_my_tasks` | 自分が担当のタスクを全ルーム横断で返す。`status`（省略時は未完了）・`due_from` / `due_to`（`YYYY-MM-DD`）・`page` / `per_page` を指定できる | 読み取り |
+| `list_tasks` | グループルーム・マイチャットのタスクを返す（DM は対象外）。`conversation_id` と、任意で `status`（省略時は全状態）・`assignee`（ユーザー ID か `none`）・`page` / `per_page`。マイチャットの ID は `whoami` の `my_chats` | 読み取り |
 | `send_message` | メッセージを投稿（返信も可） | 送信 |
 | `edit_message` | 自分のメッセージを編集 | 送信 |
 | `delete_message` | 自分のメッセージを削除 | 送信 |
 | `add_reaction` / `remove_reaction` | 絵文字リアクションの追加・削除 | 送信 |
+| `create_task` | グループルーム・マイチャットにタスクを作る（DM は対象外）。`conversation_id`・`title` と、任意で `description`・`assignee`・`status`・`start_date`・`due_date`・`remind_at`（オフセット付き ISO 8601） | 送信 |
+| `update_task` | `task_id` のタスクの、指定した項目だけを更新する。`null` を指定した項目は空になる | 送信 |
 
 - 読み取りで既読は付きません（未読数は変わりません）
 - `since` / `until` は `YYYY-MM-DD` または `YYYY-MM-DD HH:MM:SS`（JST）です。`until` が日付だけなら、その日の終わりまで含みます
